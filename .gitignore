@@ -39,3 +39,15 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+!.env.example
+
+# secrets and local tooling (never commit)
+.env
+.env.*
+!.env.example
+*.key
+*.p12
+*.crt
+.vercel
+.claude/
+*.log

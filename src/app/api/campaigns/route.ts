@@ -1,0 +1,38 @@
+import { createFromValidated, guardLive, handleError, hasLiveAccess, json, liveProtected, validateFromRequest } from "@/lib/service";
+import { listCampaigns } from "@/lib/store";
+import { configuredProvider } from "@/lib/email";
+
+/**
+ * POST /api/campaigns — validate the workbook and, only if it is valid, create the campaign
+ * and send one invitation per row. mode=demo forces simulated email.
+ */
+export async function POST(req: Request) {
+  try {
+    const result = await validateFromRequest(req);
+    const mode = result.mode === "live" ? "live" : "demo";
+    guardLive(req, mode, { accessKey: result.accessKey });
+    if (!result.ok) {
+      return json({ ok: false, error: "Workbook failed validation. No emails were sent.", errors: result.errors, warnings: result.warnings, emailsSent: 0 }, 422);
+    }
+    const campaign = await createFromValidated(result, mode);
+    return json({ ok: true, campaign, emailProvider: mode === "demo" ? "simulated" : configuredProvider() }, 201);
+  } catch (e) {
+    return handleError(e);
+  }
+}
+
+/** Lists campaigns. When real email is enabled, only holders of LIVE_ACCESS_KEY may list. */
+export async function GET(req: Request) {
+  if (liveProtected() && !hasLiveAccess(req)) return json({ error: "Listing campaigns needs the live access key." }, 403);
+  const all = await listCampaigns();
+  return json({
+    campaigns: all.map((c) => ({
+      id: c.id,
+      name: c.name,
+      mode: c.mode,
+      status: c.status,
+      createdAt: c.createdAt,
+      invitations: c.invitations.length,
+    })),
+  });
+}

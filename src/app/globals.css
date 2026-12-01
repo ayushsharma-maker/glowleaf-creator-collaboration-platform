@@ -1,26 +1,58 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
+  --color-ink: #0c0d0b;
+  --color-ink-2: #16171a;
+  --color-ink-3: #24262b;
+  --color-paper: #f3f3ef;
+  --color-card: #ffffff;
+  --color-line: #e4e4de;
+  --color-muted: #6b6d66;
+  --color-lime: #c8f53a;
+  --color-lime-2: #b3e02a;
+  --color-violet: #7b61ff;
+  --color-violet-soft: #ece8ff;
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+  --font-display: var(--font-display);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  scroll-behavior: smooth;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+}
+
+.font-display {
+  font-family: var(--font-display), var(--font-geist-sans), sans-serif;
+  letter-spacing: -0.03em;
+}
+
+.grain {
+  background-image: radial-gradient(circle at 20% 0%, rgba(200, 245, 58, 0.14), transparent 45%),
+    radial-gradient(circle at 90% 30%, rgba(123, 97, 255, 0.18), transparent 40%);
+}
+
+@keyframes rise {
+  from { transform: translateY(8px); }
+  to { transform: translateY(0); }
+}
+.animate-rise { animation: rise 0.35s ease-out both; }
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.animate-pulse-dot { animation: pulse-dot 1.4s ease-in-out infinite; }
+
+.scroll-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+.scroll-thin::-webkit-scrollbar-thumb { background: #d0d0c8; border-radius: 99px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-rise, .animate-pulse-dot { animation: none; }
+  html { scroll-behavior: auto; }
 }
