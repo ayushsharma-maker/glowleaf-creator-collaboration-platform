@@ -1,5 +1,7 @@
 import { ApiError, appUrl, guardLive, handleError, json, processReply, readBody, resolveCampaign } from "@/lib/service";
 
+export const maxDuration = 60;
+
 /**
  * POST /api/campaigns/:id/replies  {"inviteId": "INV-001", "text": "Sounds good!", "snapshot"?: Campaign}
  * Records a creator reply (simulated inbox) and runs it through the AI reader + negotiation engine.

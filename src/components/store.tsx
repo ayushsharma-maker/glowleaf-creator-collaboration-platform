@@ -5,7 +5,7 @@ import type { Campaign, Classification, ValidationIssue } from "@/lib/types";
 
 export interface Health {
   ai: { enabled: boolean; model: string | null };
-  email: { provider: "resend" | "smtp" | "simulated"; real: boolean; redirect: boolean };
+  email: { provider: "gmail" | "resend" | "smtp" | "simulated"; real: boolean; redirect: boolean; sender: string | null };
   store: "redis" | "memory";
   live: { realEmail: boolean; accessKeyRequired: boolean; accessKeyConfigured: boolean; inboundSecretConfigured: boolean };
   timers: { reminderAfterMinutes: number; noResponseAfterMinutes: number };
@@ -28,7 +28,8 @@ interface Ctx {
   setError: (e: string | null) => void;
   setActive: (id: string) => void;
   remove: (id: string) => void;
-  upload: (file: File, mode: "demo" | "live") => Promise<{ ok: boolean; errors?: ValidationIssue[]; warnings?: ValidationIssue[] }>;
+  upload: (file: File, mode: "demo" | "live") => Promise<{ ok: boolean; errors?: ValidationIssue[]; warnings?: ValidationIssue[]; message?: string; emailsFailed?: number }>;
+  retry: () => Promise<{ retried: number; stillFailing: number } | null>;
   loadSample: () => Promise<Campaign | null>;
   reply: (inviteId: string, text: string) => Promise<ReplyResult | null>;
   advance: (inviteIds?: string[]) => Promise<void>;
@@ -53,6 +54,10 @@ export function CampaignProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [health, setHealth] = useState<Health | null>(null);
   const [map, setMap] = useState<Record<string, Campaign>>({});
+  const mapRef = useRef(map);
+  useEffect(() => {
+    mapRef.current = map;
+  }, [map]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -141,16 +146,22 @@ export function CampaignProvider({ children }: { children: React.ReactNode }) {
         fd.append("file", file);
         fd.append("mode", mode);
         if (keyRef.current) fd.append("accessKey", keyRef.current);
+        if (mode === "live") {
+          // Invitations this browser already sent live: the server refuses to send them again.
+          const known = Object.values(mapRef.current)
+            .filter((c) => c.mode === "live")
+            .flatMap((c) => c.invitations.map((i) => `${i.creator.email}|${i.campaign}|${i.invite_id}`.toLowerCase()));
+          fd.append("knownKeys", JSON.stringify(known));
+        }
         const res = await fetch("/api/campaigns", { method: "POST", body: fd });
         const data = await res.json();
         if (!res.ok) {
           if (data.errors) return { ok: false, errors: data.errors as ValidationIssue[], warnings: data.warnings };
-          setError(data.error || "Upload failed");
-          return { ok: false };
+          return { ok: false, message: data.error || `Upload failed (${res.status})` };
         }
         put(data.campaign);
         setActiveId(data.campaign.id);
-        return { ok: true, warnings: data.warnings };
+        return { ok: true, warnings: data.warnings, emailsFailed: data.emailsFailed };
       } catch (e) {
         setError((e as Error).message);
         return { ok: false };
@@ -198,6 +209,16 @@ export function CampaignProvider({ children }: { children: React.ReactNode }) {
     },
     [post, put, run],
   );
+
+  const retry = useCallback(async () => {
+    const c = activeRef.current;
+    if (!c) return null;
+    return run("Retrying failed emails", async () => {
+      const data = await post<{ campaign: Campaign; result: { retried: number; stillFailing: number } }>(`/api/campaigns/${c.id}/retry`, { snapshot: c });
+      put(data.campaign);
+      return data.result;
+    });
+  }, [post, put, run]);
 
   const decide = useCallback(
     async (inviteId: string, decision: "approved" | "rejected", note: string, notifyCreator: boolean) => {
@@ -248,6 +269,7 @@ export function CampaignProvider({ children }: { children: React.ReactNode }) {
       if (activeId === id) setActiveId(null);
     },
     upload,
+    retry,
     loadSample,
     reply,
     advance,

@@ -2,25 +2,34 @@
 
 import clsx from "clsx";
 import { AlertOctagon, CheckCircle2, Download, FileUp, PlayCircle } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ValidationIssue } from "@/lib/types";
+import { GmailConnect } from "./GmailConnect";
 import { useCampaigns } from "./store";
 
 export function UploadPanel({ onDone }: { onDone?: () => void }) {
   const { upload, loadSample, busy, health, accessKey, setAccessKey } = useCampaigns();
   const [mode, setMode] = useState<"demo" | "live">("demo");
+  // Coming back from Google's consent screen: reopen the Live email panel.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).has("gmail")) setMode("live");
+  }, []);
   const [drag, setDrag] = useState(false);
   const [errors, setErrors] = useState<ValidationIssue[] | null>(null);
   const [warnings, setWarnings] = useState<ValidationIssue[]>([]);
   const [fileName, setFileName] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
 
   async function handle(file: File) {
+    if (busy) return; // ignore a second drop / double click while a send is running
     setFileName(file.name);
     setErrors(null);
     setWarnings([]);
+    setMessage(null);
     const r = await upload(file, mode);
     if (!r.ok && r.errors) setErrors(r.errors);
+    if (!r.ok && r.message) setMessage(r.message);
     if (r.warnings) setWarnings(r.warnings);
     if (r.ok) onDone?.();
   }
@@ -48,7 +57,9 @@ export function UploadPanel({ onDone }: { onDone?: () => void }) {
         {mode === "live" && (
           <p className={clsx("mb-3 rounded-2xl px-3 py-2 text-xs", health?.email.real ? "bg-lime/40" : "bg-violet-soft text-violet")}>
             {health?.email.real
-              ? `Real emails will be sent via ${health.email.provider}${health.email.redirect ? " (redirected to EMAIL_REDIRECT_TO for testing)" : ""} to every creator once the workbook passes validation.`
+              ? health.email.redirect
+                ? `Real emails will be sent via ${health.email.provider === "gmail" ? "your connected Gmail" : health.email.provider} from ${health.email.sender ?? "the connected account"}, but every one is redirected to the TEST INBOX set in EMAIL_REDIRECT_TO. Creators will not receive anything.`
+                : `Real emails will be sent via ${health.email.provider === "gmail" ? "your connected Gmail" : health.email.provider} from ${health.email.sender ?? "the connected account"} directly to every creator in the workbook once it passes validation.`
               : "No email provider is configured on this deployment, so live-mode emails are recorded as SIMULATED (never sent). Set EMAIL_PROVIDER + credentials to send for real."}
           </p>
         )}
@@ -68,6 +79,7 @@ export function UploadPanel({ onDone }: { onDone?: () => void }) {
             )}
           </div>
         )}
+        {mode === "live" && health?.email.provider === "gmail" && health.live.accessKeyConfigured && <GmailConnect />}
         <label
           onDragOver={(e) => {
             e.preventDefault();
@@ -80,7 +92,9 @@ export function UploadPanel({ onDone }: { onDone?: () => void }) {
             const f = e.dataTransfer.files?.[0];
             if (f) handle(f);
           }}
+          aria-disabled={Boolean(busy)}
           className={clsx(
+            busy && "pointer-events-none opacity-60",
             "flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-10 text-center transition",
             drag ? "border-violet bg-violet-soft" : "border-line bg-paper hover:border-ink",
           )}
@@ -129,6 +143,11 @@ export function UploadPanel({ onDone }: { onDone?: () => void }) {
                 </li>
               ))}
             </ul>
+          </div>
+        )}
+        {message && (
+          <div className="animate-rise mt-4 flex gap-2 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+            <AlertOctagon className="mt-0.5 h-4 w-4 shrink-0" /> {message}
           </div>
         )}
         {warnings.length > 0 && (

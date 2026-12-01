@@ -3,6 +3,8 @@ import { getInvitation, tick } from "@/lib/engine";
 import { ApiError, appUrl, createFromValidated, flush, handleError, json, processReply, readBody, validateFromRequest } from "@/lib/service";
 import { isFinal } from "@/lib/types";
 
+export const maxDuration = 60;
+
 /**
  * POST /api/simulate — run a whole campaign in one stateless request (for automated testing).
  * Body: {"workbook": {"Creators": [...], "Invitations": [...]}} or {"workbookBase64": "..."},

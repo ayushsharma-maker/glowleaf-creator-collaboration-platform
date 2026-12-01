@@ -24,6 +24,7 @@ import {
 import { useState } from "react";
 import type { CampaignEvent, EmailMessage, Invitation, InvitationStatus } from "@/lib/types";
 import { REPLY_PRESETS } from "@/lib/sample";
+import { renderEmailHtml } from "@/lib/email-html";
 
 export const inr = (n: number | null | undefined) => (n === null || n === undefined ? "—" : `₹${n.toLocaleString("en-IN")}`);
 
@@ -102,7 +103,7 @@ export function DeliveryBadge({ m }: { m: EmailMessage }) {
       </span>
     );
   const map = {
-    sent: ["bg-lime text-ink", `Sent · ${m.transport}`],
+    sent: ["bg-lime text-ink", `Sent · ${m.transport}${m.deliveredTo && m.deliveredTo.toLowerCase() !== m.to.toLowerCase() ? " · test inbox" : ""}`],
     simulated: ["bg-[#ecebe5] text-muted", "Simulated · not sent"],
     failed: ["bg-red-100 text-red-700", "Failed"],
     queued: ["bg-[#ecebe5] text-muted", "Queued"],
@@ -175,6 +176,7 @@ export function Timeline({ events, limit, dark }: { events: CampaignEvent[]; lim
 
 export function MessageCard({ m }: { m: EmailMessage }) {
   const inbound = m.direction === "inbound";
+  const [preview, setPreview] = useState(false);
   return (
     <div className={clsx("animate-rise rounded-2xl border p-4", inbound ? "ml-0 mr-6 border-violet/25 bg-violet-soft/60" : m.kind === "escalation" || m.kind === "summary" ? "ml-6 border-ink bg-ink text-white" : "ml-6 border-line bg-white")}>
       <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -188,7 +190,31 @@ export function MessageCard({ m }: { m: EmailMessage }) {
       </p>
       <pre className="whitespace-pre-wrap font-sans text-[13px] leading-relaxed">{m.body}</pre>
       {m.classification && <ClassificationChip c={m.classification} />}
-      {m.error && <p className="mt-2 text-xs text-red-600">Error: {m.error}</p>}
+      {!inbound && (
+        <button onClick={() => setPreview((p) => !p)} className="mt-2 text-[11px] font-semibold underline opacity-70 hover:opacity-100">
+          {preview ? "Hide email design" : "Preview email design"}
+        </button>
+      )}
+      {preview && (
+        <iframe
+          title={`Email preview: ${m.subject}`}
+          sandbox=""
+          srcDoc={renderEmailHtml(m.kind, m.subject, m.body)}
+          className="mt-2 h-[560px] w-full rounded-xl border border-line bg-white"
+        />
+      )}
+      {m.delivery === "sent" && (
+        <p className="mt-2 text-[11px] opacity-60">
+          Accepted by {m.transport}
+          {m.providerId ? ` · id ${m.providerId}` : ""}
+          {m.deliveredTo && m.deliveredTo.toLowerCase() !== m.to.toLowerCase() ? ` · redirected to test inbox ${m.deliveredTo}` : ""}
+        </p>
+      )}
+      {m.error && (
+        <p className="mt-2 rounded-xl bg-red-100 px-3 py-2 text-xs font-medium text-red-700">
+          Not delivered{m.attempts ? ` (attempt ${m.attempts})` : ""}: {m.error}
+        </p>
+      )}
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { aiEnabled, aiModel } from "@/lib/classifier";
-import { configuredProvider } from "@/lib/email";
+import { configuredProvider, senderAddress } from "@/lib/email";
 import { json, envConfig, liveProtected } from "@/lib/service";
 import { storeKind } from "@/lib/store";
 import { DEFAULT_CONFIG } from "@/lib/engine";
@@ -9,7 +9,8 @@ export async function GET() {
   return json({
     ok: true,
     ai: { enabled: aiEnabled(), model: aiEnabled() ? aiModel() : null, fallback: "rule-based reader" },
-    email: { provider, real: provider !== "simulated", redirect: Boolean(process.env.EMAIL_REDIRECT_TO) },
+    // The sender is public (it appears on every email); the test inbox address is never exposed.
+    email: { provider, real: provider !== "simulated", redirect: Boolean(process.env.EMAIL_REDIRECT_TO), sender: provider === "simulated" || provider === "gmail" ? null : senderAddress() },
     store: storeKind(),
     live: {
       realEmail: liveProtected(),

@@ -1,5 +1,7 @@
 import { guardLive, handleError, json, processTick, readBody, resolveCampaign } from "@/lib/service";
 
+export const maxDuration = 60;
+
 /**
  * POST /api/campaigns/:id/process  {"force"?: ["INV-008"], "snapshot"?: Campaign}
  * Runs time-based rules: one reminder after REMINDER_AFTER_MINUTES of silence, then NO_RESPONSE

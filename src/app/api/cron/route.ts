@@ -1,6 +1,8 @@
 import { ApiError, handleError, json, processTick } from "@/lib/service";
 import { listCampaigns } from "@/lib/store";
 
+export const maxDuration = 60;
+
 /**
  * GET /api/cron — run reminder / no-response timers for every live campaign in the store.
  * Call it every few minutes from an external scheduler (or Vercel Cron) with

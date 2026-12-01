@@ -2,6 +2,8 @@ import { ApiError, appUrl, handleError, json, liveProtected, processReply, readB
 import { findCampaignsByInvite } from "@/lib/store";
 import type { Campaign, Invitation } from "@/lib/types";
 
+export const maxDuration = 60;
+
 /**
  * Inbound email webhook. Point your provider's inbound parsing (Resend inbound, SendGrid Inbound
  * Parse, Postmark, Mailgun routes, or a Zapier/Make forwarder) at POST /api/inbound.

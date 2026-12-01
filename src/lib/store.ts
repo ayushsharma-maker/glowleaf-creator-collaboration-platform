@@ -102,3 +102,65 @@ export async function findCampaignsByInvite(inviteId: string): Promise<Campaign[
   for (const c of mem.values()) if (!found.has(c.id) && c.invitations.some((i) => i.invite_id.toLowerCase() === key)) found.set(c.id, c);
   return Array.from(found.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
+
+/* ---- live-send registry: which invitations have already been emailed ---- */
+const g2 = globalThis as unknown as { __glowleafSent?: Set<string> };
+const sentKeys = (g2.__glowleafSent ??= new Set<string>());
+
+/**
+ * Atomically claim invitation keys before sending. Returns the keys that were already claimed
+ * (duplicates); when there are any, nothing is claimed. The in-memory check-and-add runs with
+ * no await in between, so two simultaneous uploads in one instance cannot both pass; with Redis,
+ * SADD's return value decides.
+ */
+export async function claimInvites(keys: string[]): Promise<string[]> {
+  const dupes = keys.filter((k) => sentKeys.has(k));
+  if (dupes.length) return dupes;
+  keys.forEach((k) => sentKeys.add(k));
+  if (storeKind() === "redis") {
+    const added: string[] = [];
+    const remoteDupes: string[] = [];
+    try {
+      for (const k of keys) {
+        const r = Number(await redis(["SADD", "glowleaf:sent-invites", k]));
+        if (r === 1) added.push(k);
+        else remoteDupes.push(k);
+      }
+      if (remoteDupes.length) {
+        for (const k of added) await redis(["SREM", "glowleaf:sent-invites", k]);
+        keys.forEach((k) => sentKeys.delete(k));
+        return remoteDupes;
+      }
+    } catch (e) {
+      console.error("[store] redis claim failed", e);
+    }
+  }
+  return [];
+}
+
+/* ---- connected Gmail account (sealed/encrypted string, see gmail.ts) ---- */
+const g3 = globalThis as unknown as { __glowleafGmail?: string | null };
+
+export async function saveGmailSeal(sealed: string | null) {
+  g3.__glowleafGmail = sealed;
+  if (storeKind() === "redis") {
+    try {
+      if (sealed) await redis(["SET", "glowleaf:gmail", sealed]);
+      else await redis(["DEL", "glowleaf:gmail"]);
+    } catch (e) {
+      console.error("[store] redis gmail save failed", e);
+    }
+  }
+}
+
+export async function loadGmailSeal(): Promise<string | null> {
+  if (storeKind() === "redis") {
+    try {
+      const v = (await redis(["GET", "glowleaf:gmail"])) as string | null;
+      if (v) return v;
+    } catch (e) {
+      console.error("[store] redis gmail load failed", e);
+    }
+  }
+  return g3.__glowleafGmail ?? null;
+}

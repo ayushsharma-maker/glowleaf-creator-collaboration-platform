@@ -1,9 +1,9 @@
 import "server-only";
 import { classifyReply } from "./classifier";
 import { timingSafeEqual } from "node:crypto";
-import { configuredProvider, deliver } from "./email";
+import { configuredProvider, deliver, senderAddress } from "./email";
 import { applyReply, createCampaign, getInvitation, tick, type ReplyOutcome } from "./engine";
-import { loadCampaign, saveCampaign, storeKind } from "./store";
+import { claimInvites, loadCampaign, saveCampaign, storeKind } from "./store";
 import type { Campaign, CampaignConfig, Classification, WorkbookResult } from "./types";
 import { validateJsonWorkbook, validateWorkbookBuffer } from "./workbook";
 
@@ -34,38 +34,66 @@ export function envConfig(): Partial<CampaignConfig> {
   const nr = n(process.env.NO_RESPONSE_AFTER_MINUTES);
   if (r) cfg.reminderAfterMinutes = r;
   if (nr) cfg.noResponseAfterMinutes = nr;
-  if (process.env.EMAIL_FROM) {
-    const m = process.env.EMAIL_FROM.match(/^(.*)<(.+)>$/);
-    cfg.senderEmail = m ? m[2].trim() : process.env.EMAIL_FROM;
+  const sender = senderAddress();
+  if (sender) {
+    const m = sender.match(/^(.*)<(.+)>$/);
+    cfg.senderEmail = m ? m[2].trim() : sender;
     if (m && m[1].trim()) cfg.senderName = m[1].trim().replace(/^"|"$/g, "");
   }
   return cfg;
 }
 
-/** Deliver every queued email and record the real outcome on the message and timeline. */
-export async function flush(c: Campaign) {
-  const queued = c.messages.filter((m) => m.direction === "outbound" && m.delivery === "queued");
-  await Promise.all(
-    queued.map(async (m) => {
-      const r = await deliver(m, c.mode);
-      m.delivery = r.delivery;
-      m.transport = r.transport;
-      m.providerId = r.providerId;
-      m.error = r.error;
-      c.events.push({
-        id: `ev_${m.id}`,
-        at: new Date().toISOString(),
-        type: r.delivery === "sent" ? "email_sent" : r.delivery === "simulated" ? "email_simulated" : "email_failed",
-        inviteId: m.inviteId,
-        message:
-          r.delivery === "sent"
-            ? `Email sent via ${r.transport} to ${m.to}: "${m.subject}"`
-            : r.delivery === "simulated"
-              ? `Simulated email (not actually sent) to ${m.to}: "${m.subject}"`
-              : `Email to ${m.to} FAILED via ${r.transport}: ${r.error}`,
-      });
-    }),
-  );
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Deliver every queued email, one at a time, and record the provider's real answer.
+ * Sending sequentially with a gap keeps a 15-creator roster under Resend's 10 requests/second
+ * team limit. Only messages still "queued" are touched, so a message is never sent twice
+ * by the app; each one also carries a provider idempotency key.
+ */
+export async function flush(c: Campaign, opts: { statuses?: ("queued" | "failed")[] } = {}) {
+  const statuses = opts.statuses ?? ["queued"];
+  const pending = c.messages.filter((m) => m.direction === "outbound" && (statuses as string[]).includes(m.delivery));
+  let real = false;
+  for (const m of pending) {
+    if (real) await sleep(150);
+    const retry = m.delivery === "failed";
+    const r = await deliver(m, c.mode);
+    real = r.delivery !== "simulated";
+    m.delivery = r.delivery;
+    m.transport = r.transport;
+    m.providerId = r.providerId;
+    m.error = r.error;
+    m.deliveredTo = r.deliveredTo;
+    m.attempts = (m.attempts ?? 0) + (real ? 1 : 0);
+    const to = r.deliveredTo && r.deliveredTo.toLowerCase() !== m.to.toLowerCase() ? `${m.to} (delivered to test inbox ${r.deliveredTo})` : m.to;
+    c.events.push({
+      id: `ev_${m.id}_${m.attempts ?? 0}`,
+      at: new Date().toISOString(),
+      type: r.delivery === "sent" ? "email_sent" : r.delivery === "simulated" ? "email_simulated" : "email_failed",
+      inviteId: m.inviteId,
+      message:
+        r.delivery === "sent"
+          ? `${retry ? "Retry succeeded: e" : "E"}mail accepted by ${r.transport} (id ${r.providerId}) for ${to}: "${m.subject}"`
+          : r.delivery === "simulated"
+            ? `Simulated email (not actually sent) to ${m.to}: "${m.subject}"`
+            : `Email to ${to} FAILED via ${r.transport}: ${r.error}`,
+    });
+  }
+  if (pending.length) c.updatedAt = new Date().toISOString();
+}
+
+/** Re-attempt emails that failed (same idempotency key, so nothing is sent twice). */
+export async function retryFailed(c: Campaign) {
+  const failed = c.messages.filter((m) => m.direction === "outbound" && m.delivery === "failed");
+  await flush(c, { statuses: ["failed"] });
+  await saveCampaign(c);
+  return { retried: failed.length, stillFailing: c.messages.filter((m) => m.direction === "outbound" && m.delivery === "failed").length };
+}
+
+/** Key that identifies "this invitation was already sent to this creator for this campaign". */
+export function inviteKey(email: string, campaign: string, inviteId: string) {
+  return `${email.trim().toLowerCase()}|${campaign.trim().toLowerCase()}|${inviteId.trim().toLowerCase()}`;
 }
 
 function looksLikeCampaign(x: unknown): x is Campaign {
@@ -125,8 +153,28 @@ export function guardLive(req: Request, mode: "demo" | "live", body?: Record<str
   if (!hasLiveAccess(req, body)) throw new ApiError(403, "This action sends real email. Provide the live access key (x-access-key header).");
 }
 
-export async function createFromValidated(result: WorkbookResult, mode: "demo" | "live"): Promise<Campaign> {
+export async function createFromValidated(
+  result: WorkbookResult,
+  mode: "demo" | "live",
+  opts: { knownKeys?: string[]; allowDuplicates?: boolean } = {},
+): Promise<Campaign> {
   if (!result.ok) throw new ApiError(422, "Workbook failed validation. No emails were sent.", { errors: result.errors, warnings: result.warnings });
+  if (mode === "live" && !opts.allowDuplicates) {
+    // Never send the same invitation twice by accident (double upload, double click, re-run).
+    const emailOf = new Map(result.creators.map((cr) => [cr.creator_id, cr.email]));
+    const keys = result.invitations.map((i) => ({ id: i.invite_id, key: inviteKey(emailOf.get(i.creator_id) ?? "", i.campaign, i.invite_id) }));
+    const client = new Set((opts.knownKeys ?? []).map((k) => k.toLowerCase()));
+    let dupeKeys = keys.filter((k) => client.has(k.key)).map((k) => k.key);
+    if (!dupeKeys.length) dupeKeys = await claimInvites(keys.map((k) => k.key));
+    const dupes = keys.filter((k) => dupeKeys.includes(k.key)).map((k) => k.id);
+    if (dupes.length) {
+      throw new ApiError(
+        409,
+        `Not sent: ${dupes.length} invitation(s) were already emailed in an earlier live campaign (${dupes.slice(0, 5).join(", ")}${dupes.length > 5 ? ", …" : ""}). Retry failed emails from that campaign instead, or change the invite_id / campaign name for a genuinely new send.`,
+        { duplicates: dupes },
+      );
+    }
+  }
   const c = createCampaign(result.creators, result.invitations, { mode, config: envConfig() });
   c.warnings = result.warnings.map((w) => `${w.sheet}${w.row ? ` row ${w.row}` : ""}: ${w.message}`);
   await flush(c);
@@ -182,21 +230,32 @@ export async function readBody(req: Request): Promise<Record<string, unknown>> {
   }
 }
 
-export async function validateFromRequest(req: Request): Promise<WorkbookResult & { mode?: string; accessKey?: string }> {
+type ValidatedRequest = WorkbookResult & { mode?: string; accessKey?: string; knownKeys?: string[]; allowDuplicates?: boolean };
+
+function parseKeys(v: unknown): string[] {
+  try {
+    const arr = typeof v === "string" ? JSON.parse(v) : v;
+    return Array.isArray(arr) ? arr.filter((x): x is string => typeof x === "string").slice(0, 5000) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function validateFromRequest(req: Request): Promise<ValidatedRequest> {
   const ct = req.headers.get("content-type") || "";
   if (ct.includes("multipart/form-data")) {
     const fd = await req.formData();
     const file = fd.get("file");
     if (!(file instanceof Blob)) throw new ApiError(400, 'Upload the workbook as multipart field "file".');
     if (file.size > 5 * 1024 * 1024) throw new ApiError(413, "Workbook is larger than 5 MB.");
-    return { ...validateWorkbookBuffer(new Uint8Array(await file.arrayBuffer())), mode: String(fd.get("mode") || ""), accessKey: String(fd.get("accessKey") || "") };
+    return { ...validateWorkbookBuffer(new Uint8Array(await file.arrayBuffer())), mode: String(fd.get("mode") || ""), accessKey: String(fd.get("accessKey") || ""), knownKeys: parseKeys(fd.get("knownKeys")), allowDuplicates: fd.get("allowDuplicates") === "true" };
   }
   const body = await readBody(req);
   if (typeof body.workbookBase64 === "string") {
-    return { ...validateWorkbookBuffer(Uint8Array.from(Buffer.from(body.workbookBase64, "base64"))), mode: String(body.mode || ""), accessKey: String(body.accessKey || "") };
+    return { ...validateWorkbookBuffer(Uint8Array.from(Buffer.from(body.workbookBase64, "base64"))), mode: String(body.mode || ""), accessKey: String(body.accessKey || ""), knownKeys: parseKeys(body.knownKeys), allowDuplicates: body.allowDuplicates === true };
   }
   if (body.workbook || body.Creators || body.Invitations || body.creators || body.invitations) {
-    return { ...validateJsonWorkbook(body.workbook ?? body), mode: String(body.mode || ""), accessKey: String(body.accessKey || "") };
+    return { ...validateJsonWorkbook(body.workbook ?? body), mode: String(body.mode || ""), accessKey: String(body.accessKey || ""), knownKeys: parseKeys(body.knownKeys), allowDuplicates: body.allowDuplicates === true };
   }
   throw new ApiError(400, 'Send multipart "file", JSON {"workbookBase64": "..."} or JSON {"workbook": {"Creators": [...], "Invitations": [...]}}.');
 }

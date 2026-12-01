@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { ChevronDown, Clock, Info, Plus } from "lucide-react";
+import { AlertOctagon, ChevronDown, Clock, Info, Plus } from "lucide-react";
 import Link from "next/link";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { GuidedDemo, isSampleCampaign } from "@/components/GuidedDemo";
@@ -11,7 +11,7 @@ import { Avatar, Card, inr, ReplyComposer, SectionTitle, StatusPill, Timeline } 
 import { FINAL_STATUSES } from "@/lib/types";
 
 export default function OverviewPage() {
-  const { ready, active, loadSample, reply, advance, busy, health } = useCampaigns();
+  const { ready, active, loadSample, reply, advance, busy, health, retry } = useCampaigns();
   const [showUpload, setShowUpload] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const autoLoaded = useRef(false);
@@ -78,8 +78,8 @@ export default function OverviewPage() {
             </>
           ) : (
             <>
-              <b>Real email:</b> invitations go out via {health.email.provider}
-              {health.email.redirect ? " (redirected to a test inbox)" : ""}.
+              <b>Real email:</b> sent via {health.email.provider === "gmail" ? "your connected Gmail" : `${health.email.provider} from ${health.email.sender}`}
+              {health.email.redirect ? ", redirected to the test inbox (creators receive nothing)" : " directly to creators"}. An email counts as sent only after the provider accepts it.
             </>
           )}{" "}
           {health ? (
@@ -91,6 +91,37 @@ export default function OverviewPage() {
           ) : null}
         </span>
       </p>
+
+      {(() => {
+        const failed = active.messages.filter((m) => m.direction === "outbound" && m.delivery === "failed");
+        if (!failed.length) return null;
+        return (
+          <div className="animate-rise rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+            <div className="flex flex-wrap items-center gap-3">
+              <AlertOctagon className="h-5 w-5 shrink-0" />
+              <b>
+                {failed.length} email{failed.length === 1 ? "" : "s"} failed to send.
+              </b>
+              <span>These were not delivered and are not counted as sent.</span>
+              <button
+                onClick={() => retry()}
+                disabled={Boolean(busy)}
+                className="ml-auto rounded-full bg-red-600 px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+              >
+                Retry failed emails
+              </button>
+            </div>
+            <ul className="mt-2 space-y-1 text-xs">
+              {failed.slice(0, 5).map((m) => (
+                <li key={m.id}>
+                  <span className="font-mono">{m.subject}</span> → {m.to}: {m.error}
+                </li>
+              ))}
+              {failed.length > 5 && <li>…and {failed.length - 5} more (see Inbox).</li>}
+            </ul>
+          </div>
+        );
+      })()}
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         {kpis.map((k) => (
@@ -177,6 +208,9 @@ export default function OverviewPage() {
                           {i.clarificationAsked && <span>clarified</span>}
                           {i.reminderSent && <span>reminded</span>}
                           {i.optedOut && <span className="font-semibold text-red-600">opted out</span>}
+                          {active.messages.some((m) => m.inviteId === i.invite_id && m.delivery === "failed") && (
+                            <span className="font-semibold text-red-600">email failed</span>
+                          )}
                         </div>
                       </td>
                       <td className="px-3 py-3">

@@ -2,6 +2,8 @@ import { decideEscalation } from "@/lib/engine";
 import { ApiError, flush, guardLive, handleError, json, readBody, resolveCampaign } from "@/lib/service";
 import { saveCampaign } from "@/lib/store";
 
+export const maxDuration = 60;
+
 /**
  * POST /api/campaigns/:id/escalations/:inviteId
  * {"decision": "approved" | "rejected", "note": "...", "notifyCreator": true}

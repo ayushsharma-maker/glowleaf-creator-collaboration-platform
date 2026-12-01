@@ -12,7 +12,7 @@ Upload the campaign workbook. The app validates it, invites every creator at the
 npm install
 cp .env.example .env.local   # optional: everything works without any keys
 npm run dev                   # http://localhost:3000
-npm test                      # 46 tests: rules, reader, API routes (no AI, no network)
+npm test                      # 66 tests: rules, reader, API routes, Gmail + Resend sending (no AI, no network)
 ```
 
 ## What's in it
@@ -64,7 +64,7 @@ Architecture:
 See `.env.example`. All optional:
 
 - `ANTHROPIC_API_KEY` (+ `ANTHROPIC_MODEL`, default `claude-opus-5-5`): enables Claude for reading replies. Without it the rule-based reader is used and the UI says so.
-- `EMAIL_PROVIDER=resend` + `RESEND_API_KEY` + `EMAIL_FROM`, or `EMAIL_PROVIDER=smtp` + `SMTP_*` + `EMAIL_FROM`: real sending for **live** campaigns. Demo campaigns are always simulated. `EMAIL_REDIRECT_TO` routes all real mail to one test inbox.
+- `RESEND_API_KEY` + `VERIFIED_SENDER_EMAIL` (+ optional `SENDER_NAME`): real sending through Resend for **live** campaigns (see "Real email with Resend"). Demo campaigns are always simulated. `EMAIL_REDIRECT_TO` routes all real mail to one test inbox. `EMAIL_PROVIDER=smtp` + `SMTP_*` is an alternative.
 - `KV_REST_API_URL` / `KV_REST_API_TOKEN` (or `UPSTASH_REDIS_REST_URL` / `_TOKEN`): persistent storage. Required for real inbound replies on Vercel; without it the browser keeps the campaign and sends a snapshot with each request.
 - `LIVE_ACCESS_KEY`: required for live mode once a real provider is configured (entered in the upload panel). Without it nobody can make the deployment send real email.
 - `INBOUND_SECRET`: mandatory with a real provider; append `?secret=…` to the inbound webhook URL.
@@ -73,6 +73,7 @@ See `.env.example`. All optional:
 ## Security notes
 
 - Demo campaigns can never send real email, whatever the configuration.
+- Never commit Google's downloaded `client_secret_*.json`; put its values in Vercel environment variables instead.
 - Browser "snapshots" (used when there is no KV store) are only trusted for demo campaigns, or when email is simulated.
 - Inbound replies are matched by `[INV-xxx]` **and** the sender's address, so repeated invite ids across campaigns route correctly.
 - The Excel parser is SheetJS 0.20.3 from the official SheetJS CDN (the npm 0.18.5 build has known vulnerabilities).
@@ -84,6 +85,62 @@ See `.env.example`. All optional:
 - **Campaigns live in the visitor's browser** (plus server memory). Each visitor sees only campaigns they create. A KV/Upstash store is needed for real inbound email on Vercel.
 - **Reminder timers** run while the app is open, on "Check timers now", or when `/api/cron` is called; for unattended live campaigns use an external 5-minute scheduler.
 - **Out of scope for the case:** creator marketplace/discovery and creator-initiated applications. Glowleaf invites creators from its own roster.
+
+## Real email with Gmail (send to any address, no domain needed)
+
+Live campaigns can send from your own Gmail account through Google's Gmail API. You connect once with **Connect Gmail**; GlowLeaf asks only for permission to *send* email (`gmail.send`) and can't read your mailbox. Sent emails appear in your Gmail *Sent* folder.
+
+### One-time Google Cloud setup
+1. [console.cloud.google.com](https://console.cloud.google.com) → select your project → *APIs & Services* → *Library* → enable **Gmail API**.
+2. *OAuth consent screen* (Google Auth Platform): user type **External**, app name "GlowLeaf", your email as support and developer contact. Under *Data access* add the scope `https://www.googleapis.com/auth/gmail.send`. Under *Audience* add your Gmail address as a **Test user**.
+3. *Credentials* → your OAuth client (type **Web application**) → *Authorized redirect URIs* → add
+   `https://glowleaf-creator-collaboration-plat.vercel.app/api/auth/google/callback`
+   (and `http://localhost:3000/api/auth/google/callback` for local testing).
+
+### Vercel environment variables (Production)
+- `GOOGLE_CLIENT_ID` = the client ID (ends in `.apps.googleusercontent.com`)
+- `GOOGLE_CLIENT_SECRET` = the client secret, marked **Sensitive**
+- `LIVE_ACCESS_KEY` = a long password you choose (Sensitive); only someone with it can connect Gmail or send live email
+- `INBOUND_SECRET` = another random string (Sensitive)
+- `EMAIL_REDIRECT_TO` = your own address for the first test (every email goes there, marked TEST DELIVERY); remove it later to email creators
+
+Then redeploy, open **Campaigns → Live email**, enter the access key, click **Connect Gmail** and approve. Google shows an "unverified app" warning while the app is in Testing; click *Continue* (it is your own app).
+
+### How it behaves
+- The refresh token is encrypted (AES-256-GCM) into an httpOnly cookie in your browser (and stored in KV/Upstash if configured, so the cron job can send too). It never reaches client-side JavaScript or GitHub. **Disconnect** revokes it at Google.
+- An email counts as **Sent** only when Gmail returns a message id; otherwise it is **Failed** with Google's reason, the Overview banner and a Retry button. Gmail server errors are not retried automatically because Gmail may already have sent the email; check *Sent* before pressing Retry.
+- Limits: while the OAuth app is in **Testing**, Google expires the connection after **7 days** (the app then asks you to reconnect), and only listed test users can connect. Gmail sends up to about **500 emails/day** (personal) or **2,000/day** (Workspace).
+- If both Gmail and Resend are configured, Gmail is used unless `EMAIL_PROVIDER=resend`.
+
+## Real email with Resend
+
+What happens in live mode:
+
+- Every email is sent through Resend's API (`POST https://api.resend.com/emails`) from the server only; the key never reaches the browser or GitHub.
+- Each email is branded HTML plus a plain-text version (invitation, fee offer, counteroffer, confirmation, reminder, clarification, escalation and summary). Use **Preview email design** on any email in the Inbox to see it.
+- Emails go out one at a time (under Resend's 10 requests/second limit). Rate limits and server errors are retried with the **same `Idempotency-Key`**, so Resend delivers each email at most once.
+- An email is shown as **Sent** only when Resend accepted it and returned a message id (shown in the Inbox). Otherwise it is **Failed**, with Resend's own error text, a red banner on Overview, an "email failed" tag on the invitation and a **Retry failed emails** button.
+- The same live roster cannot be sent twice by accident (409 with the duplicate invite ids). Demo mode is unchanged and never contacts Resend.
+
+### Step 1: test with your own inbox (no DNS needed)
+1. Create a Resend account and an API key (*API Keys* → *Create*, permission "Sending access").
+2. In Vercel → Project → *Settings* → *Environment Variables* (Production), add:
+   - `RESEND_API_KEY` = your key (tick **Sensitive**)
+   - `VERIFIED_SENDER_EMAIL` = `onboarding@resend.dev`
+   - `EMAIL_REDIRECT_TO` = the email address you signed up to Resend with
+   - `LIVE_ACCESS_KEY` = a long random password you choose (Sensitive)
+   - `INBOUND_SECRET` = another random string (Sensitive)
+3. Redeploy (Deployments → ⋯ → *Redeploy*). `/api/health` should now show `"provider":"resend"`.
+4. In the app choose **Live email**, enter your `LIVE_ACCESS_KEY`, upload the sample roster. Every email arrives in your inbox marked TEST DELIVERY; no creator receives anything.
+
+### Step 2: send from your own domain
+1. Resend → *Domains* → *Add domain* (a domain you own, e.g. `glowleaf.in`; a subdomain like `mail.glowleaf.in` is fine).
+2. Add the records Resend shows at your DNS provider: an **MX** and a **TXT (SPF)** record on the `send` subdomain (bounce handling / return path) and a **TXT (DKIM)** record at `resend._domainkey`. Copy values exactly; turn off any proxy (e.g. Cloudflare orange cloud).
+3. Recommended: a **DMARC** TXT record at `_dmarc` with `v=DMARC1; p=none; rua=mailto:you@yourdomain` (tighten later).
+4. Wait for "Verified" (usually minutes, up to 72 h). Then set `VERIFIED_SENDER_EMAIL=outreach@yourdomain` and redeploy.
+5. Keep `EMAIL_REDIRECT_TO` until you have checked the emails; remove it only when you really want creators to receive them.
+
+Replies: set `EMAIL_REPLY_TO` to an inbox you read. To process replies automatically, forward inbound mail (Resend inbound, SendGrid Inbound Parse, Postmark, Zapier…) to `https://<app>/api/inbound?secret=<INBOUND_SECRET>`; real inbound replies also need a KV/Upstash store on Vercel.
 
 ## Deploy to Vercel
 

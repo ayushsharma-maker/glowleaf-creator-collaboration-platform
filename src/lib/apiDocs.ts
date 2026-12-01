@@ -62,6 +62,10 @@ Validates only. Never creates a campaign or sends email.
 
 Validates, then (only if valid) creates the campaign and sends one invitation per row at standard_fee. \`mode: "demo"\` (default) always simulates email; \`"live"\` uses the configured provider.
 
+**Duplicate protection:** a live upload is refused with **409** if any invitation (same creator email + campaign + invite_id) was already emailed in an earlier live campaign. Browsers also send \`knownKeys\` (their own sent invitations) because serverless memory is not shared. Pass \`"allowDuplicates": true\` only for a deliberate re-send.
+
+**Delivery status:** each outbound email has \`delivery\` = \`simulated\` | \`sent\` (provider accepted it and returned an id, stored in \`providerId\`) | \`failed\` (with \`error\`). \`emailsFailed\` in the create response counts failures.
+
 **Live mode with a real email provider** requires \`LIVE_ACCESS_KEY\` on the server and the same value in the \`x-access-key\` header (or an \`accessKey\` field). The same key is needed for replies, escalation decisions, forced timers and reads on live campaigns, so visitors cannot make the app email arbitrary addresses. Client snapshots are only accepted for demo campaigns (or when email is simulated).
 
 - 201 \`{ "ok": true, "campaign": Campaign, "emailProvider": "simulated" | "resend" | "smtp" }\`
@@ -95,6 +99,17 @@ Runs timers: one reminder after \`REMINDER_AFTER_MINUTES\` (default 30) of silen
 \`\`\`json
 { "result": { "reminders": ["INV-008"], "noResponse": [] }, "campaign": "<Campaign>" }
 \`\`\`
+
+## Gmail connection
+
+- \`POST /api/auth/google/start\` (header \`x-access-key\`) → \`{ "url": "https://accounts.google.com/..." }\`; open it to approve send-only access.
+- \`GET /api/auth/google/callback\`: Google's redirect target; stores the encrypted token and returns to \`/app/campaigns?gmail=connected\`.
+- \`GET /api/auth/google/status\` (header \`x-access-key\`) → \`{ "configured": true, "connected": true, "email": "you@gmail.com" }\`.
+- \`POST /api/auth/google/disconnect\` (header \`x-access-key\`): revokes the token at Google.
+
+## POST /api/campaigns/:id/retry
+
+Re-attempts every outbound email whose delivery failed. Each email keeps its Resend idempotency key, so one the provider already accepted is never delivered twice. Response: \`{ "result": { "retried": 2, "stillFailing": 0 }, "campaign": Campaign }\`. Live campaigns need \`x-access-key\`.
 
 ## POST /api/campaigns/:id/escalations/:inviteId
 

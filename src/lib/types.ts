@@ -67,7 +67,7 @@ export type MessageKind =
   | "manager_decision"
   | "creator_reply";
 
-export type Transport = "simulated" | "manual" | "resend" | "smtp" | "inbound";
+export type Transport = "simulated" | "manual" | "gmail" | "resend" | "smtp" | "inbound";
 
 export interface EmailMessage {
   id: string;
@@ -84,6 +84,9 @@ export interface EmailMessage {
   transport?: Transport;
   providerId?: string;
   error?: string;
+  /** Address the provider actually delivered to (differs from `to` when EMAIL_REDIRECT_TO is set). */
+  deliveredTo?: string;
+  attempts?: number;
   classification?: Classification;
 }
 
