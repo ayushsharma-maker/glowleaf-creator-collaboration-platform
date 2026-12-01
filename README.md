@@ -4,7 +4,7 @@ MESA School of Business · AI mid-term build · Glowleaf Skincare case.
 
 Upload the campaign workbook. The app validates it, invites every creator at their standard fee, reads replies with AI, negotiates **within the approved maximum using deterministic code**, escalates exclusivity / ad-rights requests to the brand manager, sends one reminder before marking NO_RESPONSE, and emails one `Creator outreach summary`.
 
-**Live demo:** _added after deployment_ · No login needed. Open the app and click **Load sample campaign**.
+**Live demo:** https://glowleaf-creator-collaboration-plat.vercel.app · No login needed. Open the app and click **Load sample campaign**.
 
 ## Run locally
 
