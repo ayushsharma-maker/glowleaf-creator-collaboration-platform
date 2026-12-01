@@ -48,9 +48,16 @@ export function configuredProvider(): Provider {
   return "simulated";
 }
 
-/** Where a real email is actually delivered (the test inbox when EMAIL_REDIRECT_TO is set). */
-export function deliveryAddress(to: string): string {
-  return (process.env.EMAIL_REDIRECT_TO || "").trim() || to;
+/**
+ * Where a real email is actually delivered: the test inbox when EMAIL_REDIRECT_TO is set.
+ * EMAIL_REDIRECT_TO=self sends every email to the sender's own mailbox (the connected Gmail,
+ * or the Resend sender address), so no personal address has to be configured anywhere.
+ */
+export function deliveryAddress(to: string, self?: string): string {
+  const r = (process.env.EMAIL_REDIRECT_TO || "").trim();
+  if (!r) return to;
+  if (r.toLowerCase() === "self") return self || to;
+  return r;
 }
 
 function testNote(m: EmailMessage, to: string): string | undefined {
@@ -60,7 +67,7 @@ function testNote(m: EmailMessage, to: string): string | undefined {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function sendResend(m: EmailMessage): Promise<SendResult> {
-  const to = deliveryAddress(m.to);
+  const to = deliveryAddress(m.to, senderAddress()?.match(/<(.+)>/)?.[1]);
   const note = testNote(m, to);
   const payload = {
     from: senderAddress(),
@@ -127,7 +134,7 @@ async function sendGmail(m: EmailMessage): Promise<SendResult> {
   if (!conn) {
     return { delivery: "failed", transport: "gmail", error: "Gmail is not connected. Go to Campaigns → Live email and click Connect Gmail, then retry." };
   }
-  const to = deliveryAddress(m.to);
+  const to = deliveryAddress(m.to, conn.email);
   const note = testNote(m, to);
   const name = (process.env.SENDER_NAME || "Glowleaf Partnerships").replace(/[<>"]/g, "");
   const mime = buildMime({

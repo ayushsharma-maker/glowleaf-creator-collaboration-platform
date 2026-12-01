@@ -116,6 +116,18 @@ describe("Gmail sending", () => {
     expect(campaign.messages.every((m) => m.delivery === "sent" && m.transport === "gmail" && m.providerId?.startsWith("gm_"))).toBe(true);
   });
 
+  it("EMAIL_REDIRECT_TO=self delivers every test email to the connected Gmail itself", async () => {
+    vi.stubEnv("EMAIL_REDIRECT_TO", "self");
+    await saveGmailSeal(sealConnection({ refreshToken: "1//self", email: "owner@gmail.example", connectedAt: "now" }));
+    mockGoogle((c) => (c.url.includes("oauth2") ? tokenOk() : new Response(JSON.stringify({ id: "gm_self" }), { status: 200 })));
+    const res = await createCampaign(post("/api/campaigns", roster(1)));
+    const { campaign } = (await res.json()) as { campaign: Campaign };
+    const raw = Buffer.from(JSON.parse(calls.find((c) => c.url.includes("gmail.googleapis.com"))!.body).raw, "base64url").toString("utf8");
+    expect(raw).toContain("To: owner@gmail.example");
+    expect(campaign.messages[0].to).toBe("c0@example.com");
+    expect(campaign.messages[0].deliveredTo).toBe("owner@gmail.example");
+  });
+
   it("fails clearly when Gmail is not connected", async () => {
     mockGoogle(() => tokenOk());
     const res = await createCampaign(post("/api/campaigns", roster(1)));

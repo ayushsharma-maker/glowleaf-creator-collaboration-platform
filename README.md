@@ -102,7 +102,7 @@ Live campaigns can send from your own Gmail account through Google's Gmail API. 
 - `GOOGLE_CLIENT_SECRET` = the client secret, marked **Sensitive**
 - `LIVE_ACCESS_KEY` = a long password you choose (Sensitive); only someone with it can connect Gmail or send live email
 - `INBOUND_SECRET` = another random string (Sensitive)
-- `EMAIL_REDIRECT_TO` = your own address for the first test (every email goes there, marked TEST DELIVERY); remove it later to email creators
+- `EMAIL_REDIRECT_TO` = `self` for the first test: every email goes to the connected Gmail itself, marked TEST DELIVERY (or set a specific address). Remove it later to email creators
 
 Then redeploy, open **Campaigns → Live email**, enter the access key, click **Connect Gmail** and approve. Google shows an "unverified app" warning while the app is in Testing; click *Continue* (it is your own app).
 
