@@ -1,7 +1,7 @@
 import "server-only";
 import { classifyReply } from "./classifier";
 import { timingSafeEqual } from "node:crypto";
-import { configuredProvider, deliver, senderAddress } from "./email";
+import { configuredProvider, deliver, gmailConnection, senderAddress } from "./email";
 import { applyReply, createCampaign, getInvitation, tick, type ReplyOutcome } from "./engine";
 import { claimInvites, loadCampaign, saveCampaign, storeKind } from "./store";
 import type { Campaign, CampaignConfig, Classification, WorkbookResult } from "./types";
@@ -106,7 +106,7 @@ export async function resolveCampaign(id: string, snapshot?: unknown): Promise<C
   const stored = await loadCampaign(id);
   // A client snapshot is untrusted (anyone can edit fees or addresses in it), so it is only
   // accepted when it cannot cause a real email to be sent.
-  const usable = looksLikeCampaign(snapshot) && snapshot.id === id && snapshotAllowed(snapshot);
+  const usable = looksLikeCampaign(snapshot) && snapshot.id === id && (await snapshotAllowed(snapshot));
   if (stored) {
     // Prefer whichever copy is newer (the client may hold a newer copy if a cold start lost memory).
     if (storeKind() === "memory" && usable && snapshot.updatedAt > stored.updatedAt && snapshot.updatedAt > stored.updatedAt && snapshot.events.length > stored.events.length) {
@@ -125,8 +125,11 @@ export function liveProtected(): boolean {
   return configuredProvider() !== "simulated";
 }
 
-function snapshotAllowed(c: Campaign): boolean {
-  return c.mode === "demo" || !liveProtected();
+async function snapshotAllowed(c: Campaign): Promise<boolean> {
+  if (c.mode === "demo" || !liveProtected()) return true;
+  // With Gmail, a live email can only ever be sent from the Gmail connected in the requester's own
+  // browser, so a browser that has connected Gmail may resume its own campaign from a snapshot.
+  return configuredProvider() === "gmail" && Boolean(await gmailConnection());
 }
 
 function safeEqual(a: string, b: string) {
@@ -144,11 +147,18 @@ export function hasLiveAccess(req: Request, body?: Record<string, unknown>): boo
 }
 
 /**
- * When real email is enabled, live campaigns may only be created or changed by someone holding
- * LIVE_ACCESS_KEY. Without this, any visitor could make the app email arbitrary addresses.
+ * Who may create or change a live campaign when real email is enabled:
+ * - Gmail: whoever has connected their Gmail in this browser. The encrypted, httpOnly
+ *   connection cookie is the credential, and emails only ever go out from that person's own
+ *   Gmail, so no extra password is needed.
+ * - Resend/SMTP (a shared sender): the holder of LIVE_ACCESS_KEY.
  */
-export function guardLive(req: Request, mode: "demo" | "live", body?: Record<string, unknown>) {
+export async function guardLive(req: Request, mode: "demo" | "live", body?: Record<string, unknown>) {
   if (mode !== "live" || !liveProtected()) return;
+  if (configuredProvider() === "gmail") {
+    if (await gmailConnection()) return;
+    throw new ApiError(403, "Connect your Gmail first: Campaigns → Live email → Connect Gmail. Live emails are sent from the Gmail connected in this browser.");
+  }
   if (!process.env.LIVE_ACCESS_KEY) throw new ApiError(403, "Live email is switched off on this server: set LIVE_ACCESS_KEY to enable it. Demo mode works without it.");
   if (!hasLiveAccess(req, body)) throw new ApiError(403, "This action sends real email. Provide the live access key (x-access-key header).");
 }

@@ -1,8 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { exchangeCode, GMAIL_COOKIE, sealConnection, STATE_COOKIE } from "@/lib/gmail";
-import { saveGmailSeal } from "@/lib/store";
 
-/** Google redirects here after the owner approves. Stores the encrypted token, then returns to the app. */
+/** Google redirects here after approval. Stores the encrypted token in this browser only, then returns to the app. */
 export async function GET(req: NextRequest) {
   const url = req.nextUrl;
   const back = (q: Record<string, string>) => {
@@ -21,7 +20,6 @@ export async function GET(req: NextRequest) {
   try {
     const conn = await exchangeCode(code, url.origin);
     const sealed = sealConnection(conn);
-    await saveGmailSeal(sealed);
     const res = back({ gmail: "connected" });
     res.cookies.set(GMAIL_COOKIE, sealed, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", maxAge: 60 * 60 * 24 * 180 });
     return res;

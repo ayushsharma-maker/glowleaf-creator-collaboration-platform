@@ -15,7 +15,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     if (!inviteId) throw new ApiError(400, '"inviteId" is required.');
     if (text.length > 20000) throw new ApiError(413, "Reply text is too long.");
     const campaign = await resolveCampaign(id, body.snapshot);
-    guardLive(req, campaign.mode, body);
+    await guardLive(req, campaign.mode, body);
     // In a live campaign a reply typed into the app is a manual entry, not a simulation.
     const transport = campaign.mode === "live" ? "manual" : "simulated";
     const { outcome, classification } = await processReply(campaign, inviteId, text, { transport, appUrl: appUrl(req) });

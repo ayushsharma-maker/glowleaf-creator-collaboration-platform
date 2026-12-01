@@ -63,7 +63,7 @@ export function UploadPanel({ onDone }: { onDone?: () => void }) {
               : "No email provider is configured on this deployment, so live-mode emails are recorded as SIMULATED (never sent). Set EMAIL_PROVIDER + credentials to send for real."}
           </p>
         )}
-        {mode === "live" && health?.live.realEmail && (
+        {mode === "live" && health?.live.realEmail && health.email.provider !== "gmail" && (
           <div className="mb-3">
             {health.live.accessKeyConfigured ? (
               <input
@@ -79,7 +79,7 @@ export function UploadPanel({ onDone }: { onDone?: () => void }) {
             )}
           </div>
         )}
-        {mode === "live" && health?.email.provider === "gmail" && health.live.accessKeyConfigured && <GmailConnect />}
+        {mode === "live" && health?.email.provider === "gmail" && <GmailConnect />}
         <label
           onDragOver={(e) => {
             e.preventDefault();

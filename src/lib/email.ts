@@ -1,7 +1,6 @@
 import "server-only";
 import { renderEmailHtml } from "./email-html";
 import { buildMime, GMAIL_COOKIE, GmailAuthError, gmailSend, googleConfigured, openConnection, type GmailConnection } from "./gmail";
-import { loadGmailSeal } from "./store";
 import type { EmailMessage, Transport } from "./types";
 
 /**
@@ -117,22 +116,24 @@ async function sendResend(m: EmailMessage): Promise<SendResult> {
   return { delivery: "failed", transport: "resend", error: lastError, deliveredTo: to };
 }
 
-/** The connected Gmail account: from this browser's encrypted cookie, else server storage. */
+/**
+ * The Gmail account connected in the requesting browser (its encrypted httpOnly cookie).
+ * Deliberately never shared through server storage: nobody can send from your Gmail unless
+ * the request comes from the browser where you connected it.
+ */
 export async function gmailConnection(): Promise<GmailConnection | null> {
   try {
     const { cookies } = await import("next/headers");
-    const fromCookie = openConnection((await cookies()).get(GMAIL_COOKIE)?.value);
-    if (fromCookie) return fromCookie;
+    return openConnection((await cookies()).get(GMAIL_COOKIE)?.value);
   } catch {
-    /* not inside a request (tests, background work): fall through to storage */
+    return null; // not inside a request
   }
-  return openConnection(await loadGmailSeal());
 }
 
 async function sendGmail(m: EmailMessage): Promise<SendResult> {
   const conn = await gmailConnection();
   if (!conn) {
-    return { delivery: "failed", transport: "gmail", error: "Gmail is not connected. Go to Campaigns → Live email and click Connect Gmail, then retry." };
+    return { delivery: "failed", transport: "gmail", error: "Gmail is not connected in this browser. Go to Campaigns → Live email and click Connect Gmail, then retry." };
   }
   const to = deliveryAddress(m.to, conn.email);
   const note = testNote(m, to);

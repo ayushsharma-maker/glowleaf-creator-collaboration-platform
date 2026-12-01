@@ -13,7 +13,7 @@ export async function POST(req: Request) {
   try {
     const result = await validateFromRequest(req);
     const mode = result.mode === "live" ? "live" : "demo";
-    guardLive(req, mode, { accessKey: result.accessKey });
+    await guardLive(req, mode, { accessKey: result.accessKey });
     if (!result.ok) {
       return json({ ok: false, error: "Workbook failed validation. No emails were sent.", errors: result.errors, warnings: result.warnings, emailsSent: 0 }, 422);
     }
@@ -27,7 +27,7 @@ export async function POST(req: Request) {
 
 /** Lists campaigns. When real email is enabled, only holders of LIVE_ACCESS_KEY may list. */
 export async function GET(req: Request) {
-  if (liveProtected() && !hasLiveAccess(req)) return json({ error: "Listing campaigns needs the live access key." }, 403);
+  if (liveProtected() && !hasLiveAccess(req)) return json({ error: "Listing all campaigns on the server needs the LIVE_ACCESS_KEY." }, 403);
   const all = await listCampaigns();
   return json({
     campaigns: all.map((c) => ({

@@ -4,7 +4,15 @@ import { POST as createCampaign } from "@/app/api/campaigns/route";
 import { GET as callback } from "@/app/api/auth/google/callback/route";
 import { POST as start } from "@/app/api/auth/google/start/route";
 import { buildMime, openConnection, sealConnection } from "@/lib/gmail";
-import { saveGmailSeal } from "@/lib/store";
+
+// Simulate the browser's httpOnly Gmail cookie (Next's cookies() needs a real request otherwise).
+let cookieSeal: string | null = null;
+vi.mock("next/headers", () => ({
+  cookies: async () => ({ get: (name: string) => (name === "glowleaf_gmail" && cookieSeal ? { name, value: cookieSeal } : undefined) }),
+}));
+const connect = (email: string, refreshToken: string) => {
+  cookieSeal = sealConnection({ refreshToken, email, connectedAt: "now" });
+};
 import type { Campaign } from "@/lib/types";
 
 const BASE = "https://app.test";
@@ -42,16 +50,15 @@ beforeEach(() => {
   vi.stubEnv("EMAIL_PROVIDER", "");
   vi.stubEnv("RESEND_API_KEY", "");
 });
-afterEach(async () => {
+afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
-  await saveGmailSeal(null);
+  cookieSeal = null;
 });
 
 describe("Gmail OAuth", () => {
-  it("start requires the live access key and builds a send-only, offline consent URL", async () => {
-    expect((await start(post("/api/auth/google/start", {}, {}))).status).toBe(403);
-    const res = await start(post("/api/auth/google/start", {}));
+  it("start needs no password and builds a send-only, offline consent URL", async () => {
+    const res = await start(post("/api/auth/google/start", {}, {}));
     expect(res.status).toBe(200);
     const { url } = await res.json();
     const u = new URL(url);
@@ -99,7 +106,7 @@ describe("Gmail OAuth", () => {
 
 describe("Gmail sending", () => {
   it("sends every live email through the Gmail API from the connected address", async () => {
-    await saveGmailSeal(sealConnection({ refreshToken: "1//refresh", email: "ayush@gmail.example", connectedAt: "now" }));
+    connect("ayush@gmail.example", "1//refresh");
     mockGoogle((c) => (c.url.includes("oauth2") ? tokenOk() : new Response(JSON.stringify({ id: `gm_${calls.length}`, threadId: "t" }), { status: 200 })));
     const res = await createCampaign(post("/api/campaigns", roster(2)));
     const { campaign } = (await res.json()) as { campaign: Campaign };
@@ -118,7 +125,7 @@ describe("Gmail sending", () => {
 
   it("EMAIL_REDIRECT_TO=self delivers every test email to the connected Gmail itself", async () => {
     vi.stubEnv("EMAIL_REDIRECT_TO", "self");
-    await saveGmailSeal(sealConnection({ refreshToken: "1//self", email: "owner@gmail.example", connectedAt: "now" }));
+    connect("owner@gmail.example", "1//self");
     mockGoogle((c) => (c.url.includes("oauth2") ? tokenOk() : new Response(JSON.stringify({ id: "gm_self" }), { status: 200 })));
     const res = await createCampaign(post("/api/campaigns", roster(1)));
     const { campaign } = (await res.json()) as { campaign: Campaign };
@@ -128,17 +135,26 @@ describe("Gmail sending", () => {
     expect(campaign.messages[0].deliveredTo).toBe("owner@gmail.example");
   });
 
-  it("fails clearly when Gmail is not connected", async () => {
+  it("refuses a live send from a browser that has not connected Gmail (nothing is sent)", async () => {
     mockGoogle(() => tokenOk());
-    const res = await createCampaign(post("/api/campaigns", roster(1)));
-    const { campaign, emailsFailed } = (await res.json()) as { campaign: Campaign; emailsFailed: number };
-    expect(emailsFailed).toBe(1);
-    expect(campaign.messages[0].error).toMatch(/Gmail is not connected/);
+    const res = await createCampaign(post("/api/campaigns", roster(1), {}));
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toMatch(/Connect your Gmail first/);
     expect(calls).toHaveLength(0);
   });
 
+  it("needs no access key once Gmail is connected, and sends straight to the creator's own address", async () => {
+    connect("owner@gmail.example", "1//direct");
+    mockGoogle((c) => (c.url.includes("oauth2") ? tokenOk() : new Response(JSON.stringify({ id: "gm_direct" }), { status: 200 })));
+    const res = await createCampaign(post("/api/campaigns", roster(1), {}));
+    expect(res.status).toBe(201);
+    const raw = Buffer.from(JSON.parse(calls.find((c) => c.url.includes("gmail.googleapis.com"))!.body).raw, "base64url").toString("utf8");
+    expect(raw).toContain("To: c0@example.com");
+    expect(raw).toContain("From: Glowleaf Partnerships <owner@gmail.example>");
+  });
+
   it("asks to reconnect when Google revoked or expired the token", async () => {
-    await saveGmailSeal(sealConnection({ refreshToken: "1//expired", email: "a@gmail.example", connectedAt: "now" }));
+    connect("a@gmail.example", "1//expired");
     mockGoogle(() => new Response(JSON.stringify({ error: "invalid_grant", error_description: "Token has been expired or revoked." }), { status: 400 }));
     const res = await createCampaign(post("/api/campaigns", roster(1)));
     const { campaign } = (await res.json()) as { campaign: Campaign };
@@ -147,7 +163,7 @@ describe("Gmail sending", () => {
   });
 
   it("does not auto-retry a Gmail server error (it might already have been sent)", async () => {
-    await saveGmailSeal(sealConnection({ refreshToken: "1//r2", email: "a@gmail.example", connectedAt: "now" }));
+    connect("a@gmail.example", "1//r2");
     mockGoogle((c) => (c.url.includes("oauth2") ? tokenOk() : new Response(JSON.stringify({ error: { message: "Backend Error" } }), { status: 500 })));
     const res = await createCampaign(post("/api/campaigns", roster(1)));
     const { campaign } = (await res.json()) as { campaign: Campaign };
@@ -156,7 +172,7 @@ describe("Gmail sending", () => {
   });
 
   it("demo mode still never sends", async () => {
-    await saveGmailSeal(sealConnection({ refreshToken: "1//r3", email: "a@gmail.example", connectedAt: "now" }));
+    connect("a@gmail.example", "1//r3");
     mockGoogle(() => tokenOk());
     const res = await createCampaign(post("/api/campaigns", { ...roster(2), mode: "demo" }, {}));
     expect(((await res.json()) as { campaign: Campaign }).campaign.messages.every((m) => m.delivery === "simulated")).toBe(true);

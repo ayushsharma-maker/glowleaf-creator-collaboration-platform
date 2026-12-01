@@ -4,7 +4,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   try {
     const { id } = await ctx.params;
     const campaign = await resolveCampaign(id);
-    guardLive(req, campaign.mode);
+    await guardLive(req, campaign.mode);
     return json({ campaign });
   } catch (e) {
     return handleError(e);
@@ -17,7 +17,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     const { id } = await ctx.params;
     const body = await readBody(req);
     const campaign = await resolveCampaign(id, body.snapshot);
-    guardLive(req, campaign.mode, body);
+    await guardLive(req, campaign.mode, body);
     return json({ campaign });
   } catch (e) {
     return handleError(e);

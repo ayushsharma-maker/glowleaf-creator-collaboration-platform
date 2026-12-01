@@ -14,7 +14,7 @@ export async function GET() {
     store: storeKind(),
     live: {
       realEmail: liveProtected(),
-      accessKeyRequired: liveProtected(),
+      accessKeyRequired: liveProtected() && provider !== "gmail",
       accessKeyConfigured: Boolean(process.env.LIVE_ACCESS_KEY),
       inboundSecretConfigured: Boolean(process.env.INBOUND_SECRET),
     },

@@ -12,7 +12,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     const { id } = await ctx.params;
     const body = await readBody(req);
     const campaign = await resolveCampaign(id, body.snapshot);
-    guardLive(req, campaign.mode, body);
+    await guardLive(req, campaign.mode, body);
     const result = await retryFailed(campaign);
     return json({ result, campaign });
   } catch (e) {

@@ -102,10 +102,10 @@ Runs timers: one reminder after \`REMINDER_AFTER_MINUTES\` (default 30) of silen
 
 ## Gmail connection
 
-- \`POST /api/auth/google/start\` (header \`x-access-key\`) → \`{ "url": "https://accounts.google.com/..." }\`; open it to approve send-only access.
+- \`POST /api/auth/google/start\` → \`{ "url": "https://accounts.google.com/..." }\`; open it to approve send-only access. The connection is stored only in that browser and is what authorises live sending (no access key with Gmail).
 - \`GET /api/auth/google/callback\`: Google's redirect target; stores the encrypted token and returns to \`/app/campaigns?gmail=connected\`.
-- \`GET /api/auth/google/status\` (header \`x-access-key\`) → \`{ "configured": true, "connected": true, "email": "you@gmail.com" }\`.
-- \`POST /api/auth/google/disconnect\` (header \`x-access-key\`): revokes the token at Google.
+- \`GET /api/auth/google/status\` → \`{ "configured": true, "connected": true, "email": "you@gmail.com" }\`.
+- \`POST /api/auth/google/disconnect\`: revokes this browser's token at Google.
 
 ## POST /api/campaigns/:id/retry
 

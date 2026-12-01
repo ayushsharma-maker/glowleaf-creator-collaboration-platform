@@ -100,14 +100,15 @@ Live campaigns can send from your own Gmail account through Google's Gmail API. 
 ### Vercel environment variables (Production)
 - `GOOGLE_CLIENT_ID` = the client ID (ends in `.apps.googleusercontent.com`)
 - `GOOGLE_CLIENT_SECRET` = the client secret, marked **Sensitive**
-- `LIVE_ACCESS_KEY` = a long password you choose (Sensitive); only someone with it can connect Gmail or send live email
+- `LIVE_ACCESS_KEY` = only needed for Resend/SMTP. With Gmail there is no password: the browser where you clicked Connect Gmail is the only place that can send from it
 - `INBOUND_SECRET` = another random string (Sensitive)
 - `EMAIL_REDIRECT_TO` = `self` for the first test: every email goes to the connected Gmail itself, marked TEST DELIVERY (or set a specific address). Remove it later to email creators
 
-Then redeploy, open **Campaigns → Live email**, enter the access key, click **Connect Gmail** and approve. Google shows an "unverified app" warning while the app is in Testing; click *Continue* (it is your own app).
+Then redeploy, open **Campaigns → Live email**, click **Connect Gmail** and approve. Upload a roster and each creator receives the email directly at the address in the Excel file. Google shows an "unverified app" warning while the app is in Testing; click *Continue* (it is your own app).
 
 ### How it behaves
-- The refresh token is encrypted (AES-256-GCM) into an httpOnly cookie in your browser (and stored in KV/Upstash if configured, so the cron job can send too). It never reaches client-side JavaScript or GitHub. **Disconnect** revokes it at Google.
+- The refresh token is encrypted (AES-256-GCM) into an httpOnly cookie in your browser only. That cookie is the permission to send: other visitors cannot send from your Gmail (if they connect, they send from their own). It never reaches client-side JavaScript, the server's storage or GitHub. **Disconnect** revokes it at Google.
+- Because the connection lives in your browser, reminders and replies are processed while GlowLeaf is open in that browser (it checks timers every minute).
 - An email counts as **Sent** only when Gmail returns a message id; otherwise it is **Failed** with Google's reason, the Overview banner and a Retry button. Gmail server errors are not retried automatically because Gmail may already have sent the email; check *Sent* before pressing Retry.
 - Limits: while the OAuth app is in **Testing**, Google expires the connection after **7 days** (the app then asks you to reconnect), and only listed test users can connect. Gmail sends up to about **500 emails/day** (personal) or **2,000/day** (Workspace).
 - If both Gmail and Resend are configured, Gmail is used unless `EMAIL_PROVIDER=resend`.

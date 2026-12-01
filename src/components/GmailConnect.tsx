@@ -2,7 +2,6 @@
 
 import { CheckCircle2, Loader2, Mail, Unplug } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { useCampaigns } from "./store";
 
 interface Status {
   configured: boolean;
@@ -12,15 +11,14 @@ interface Status {
 
 /** Connect / disconnect the Gmail account that live campaigns send from. */
 export function GmailConnect() {
-  const { accessKey } = useCampaigns();
   const [status, setStatus] = useState<Status | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const load = useCallback(async () => {
-    const r = await fetch("/api/auth/google/status", { headers: accessKey ? { "x-access-key": accessKey } : {} });
+    const r = await fetch("/api/auth/google/status", { cache: "no-store" });
     setStatus(await r.json());
-  }, [accessKey]);
+  }, []);
 
   useEffect(() => {
     load();
@@ -36,7 +34,7 @@ export function GmailConnect() {
     setBusy(true);
     setMsg(null);
     try {
-      const r = await fetch("/api/auth/google/start", { method: "POST", headers: { "x-access-key": accessKey, "content-type": "application/json" }, body: "{}" });
+      const r = await fetch("/api/auth/google/start", { method: "POST" });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || "Could not start Google sign-in");
       window.location.href = d.url;
@@ -49,7 +47,7 @@ export function GmailConnect() {
   async function disconnect() {
     setBusy(true);
     try {
-      const r = await fetch("/api/auth/google/disconnect", { method: "POST", headers: { "x-access-key": accessKey, "content-type": "application/json" }, body: "{}" });
+      const r = await fetch("/api/auth/google/disconnect", { method: "POST" });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || "Could not disconnect");
       setMsg({ ok: true, text: `Disconnected ${d.disconnected ?? "Gmail"} and revoked the app's access.` });
@@ -73,16 +71,14 @@ export function GmailConnect() {
           </span>
         ) : status.connected === false ? (
           <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-700">Not connected</span>
-        ) : (
-          <span className="text-xs text-muted">Enter the live access key to see the connection.</span>
-        )}
+        ) : null}
         <div className="ml-auto flex gap-2">
           {status.connected ? (
-            <button onClick={disconnect} disabled={busy || !accessKey} className="inline-flex items-center gap-1 rounded-full border border-line bg-white px-3 py-1 text-xs font-semibold hover:border-ink disabled:opacity-40">
+            <button onClick={disconnect} disabled={busy} className="inline-flex items-center gap-1 rounded-full border border-line bg-white px-3 py-1 text-xs font-semibold hover:border-ink disabled:opacity-40">
               <Unplug className="h-3.5 w-3.5" /> Disconnect
             </button>
           ) : (
-            <button onClick={connect} disabled={busy || !accessKey} className="inline-flex items-center gap-1.5 rounded-full bg-ink px-3 py-1 text-xs font-semibold text-lime disabled:opacity-40">
+            <button onClick={connect} disabled={busy} className="inline-flex items-center gap-1.5 rounded-full bg-ink px-3 py-1 text-xs font-semibold text-lime disabled:opacity-40">
               {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mail className="h-3.5 w-3.5" />} Connect Gmail
             </button>
           )}

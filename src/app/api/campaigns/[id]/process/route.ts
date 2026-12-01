@@ -14,7 +14,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     const force = Array.isArray(body.force) ? body.force.map(String) : typeof body.force === "string" ? [body.force] : undefined;
     const campaign = await resolveCampaign(id, body.snapshot);
     // Normal timer checks are safe for anyone; forcing a timer to expire early needs the key.
-    if (force?.length) guardLive(req, campaign.mode, body);
+    if (force?.length) await guardLive(req, campaign.mode, body);
     const result = await processTick(campaign, force);
     return json({ result, campaign });
   } catch (e) {

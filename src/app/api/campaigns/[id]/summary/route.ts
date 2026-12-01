@@ -24,7 +24,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   try {
     const { id } = await ctx.params;
     const c = await resolveCampaign(id);
-    guardLive(req, c.mode);
+    await guardLive(req, c.mode);
     return respond(c, new URL(req.url).searchParams.get("format") || "json");
   } catch (e) {
     return handleError(e);
@@ -36,7 +36,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     const { id } = await ctx.params;
     const body = await readBody(req);
     const c = await resolveCampaign(id, body.snapshot);
-    guardLive(req, c.mode, body);
+    await guardLive(req, c.mode, body);
     return respond(c, String(body.format || new URL(req.url).searchParams.get("format") || "json"));
   } catch (e) {
     return handleError(e);

@@ -16,7 +16,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string; in
     const outcome = body.decision;
     if (outcome !== "approved" && outcome !== "rejected") throw new ApiError(400, '"decision" must be "approved" or "rejected".');
     const campaign = await resolveCampaign(id, body.snapshot);
-    guardLive(req, campaign.mode, body);
+    await guardLive(req, campaign.mode, body);
     try {
       decideEscalation(campaign, inviteId, { outcome, note: String(body.note ?? "").slice(0, 2000), notifyCreator: body.notifyCreator !== false });
     } catch (e) {
